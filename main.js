@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell, Tray } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const path = require("path");
 const fs = require("fs");
@@ -13,6 +13,11 @@ const ORDER_SERVER_PORT = 37842;
 const UPDATE_INTERVAL_MS = 10 * 60 * 1000;
 const FINALIZING_RECOVERY_MS = 5000;
 const ORDER_SERVER_WATCHDOG_MS = 3000;
+const appIcon = path.join(__dirname, "assets", "araujo.ico");
+let mainWindow;
+let tray;
+let quitting = false;
+let confirmingExit = false;
 let orderServer;
 let orderServerPort = null;
 let orderServerLastError = "";
@@ -340,11 +345,78 @@ function ordersOperation(localOperation, remoteRoute, remoteOptions) {
   return Promise.resolve(localOperation());
 }
 
+function showMainWindow() {
+  if (quitting || !mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+async function requestExit() {
+  if (quitting || confirmingExit) return;
+  if (readNetworkConfig().mode === "host") {
+    confirmingExit = true;
+    try {
+      const { response } = await dialog.showMessageBox({
+        type: "warning",
+        title: "Gestor de Chapa",
+        message: "Encerrar o Gestor no PC principal?",
+        detail: "O PC secundário ficará sem acesso às comandas até você abrir o Gestor novamente.",
+        buttons: ["Manter ativo", "Sair do Gestor"],
+        defaultId: 0,
+        cancelId: 0
+      });
+      if (response !== 1 || quitting) return;
+    } finally {
+      confirmingExit = false;
+    }
+  }
+  app.quit();
+}
+
+function setupWindowsTray(win) {
+  const exitItem = { label: "Sair do Gestor de Chapa", click: requestExit };
+  // A opção Exit do menu padrão chamaria app.quit() sem avisar o PC principal.
+  const otherMenus = Menu.getApplicationMenu()?.items.filter(item => item.role !== "filemenu") || [];
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: "Arquivo", submenu: [exitItem] },
+    ...otherMenus
+  ]));
+
+  try {
+    tray = new Tray(appIcon);
+    tray.setToolTip("Gestor de Chapa • Padaria Araújo");
+    tray.on("click", showMainWindow);
+    tray.on("double-click", showMainWindow);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "Abrir Gestor de Chapa", click: showMainWindow },
+      { type: "separator" },
+      exitItem
+    ]));
+  } catch (error) {
+    tray?.destroy();
+    tray = undefined;
+    console.error("Não foi possível criar o ícone da bandeja. O Gestor será minimizado.", error);
+  }
+
+  win.on("close", event => {
+    if (quitting) return;
+    event.preventDefault();
+    // O servidor e a comanda em edição dependem desta instância continuar aberta.
+    if (tray && !tray.isDestroyed()) win.hide();
+    else win.minimize();
+  });
+  win.on("session-end", () => {
+    quitting = true;
+    autoUpdater.autoInstallOnAppQuit = false;
+  });
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
-    icon: path.join(__dirname, "assets", "araujo.ico"),
+    icon: appIcon,
     show: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -353,6 +425,8 @@ function createWindow() {
     }
   });
 
+  mainWindow = win;
+  if (process.platform === "win32") setupWindowsTray(win);
   win.loadFile(path.join(__dirname, "dist/index.html"));
 }
 
@@ -694,7 +768,9 @@ async function checkForUpdates() {
   if (!app.isPackaged) return;
   try {
     writeUpdateLog(`Verificando atualizações. Versão instalada: ${app.getVersion()}.`);
-    await autoUpdater.checkForUpdatesAndNotify();
+    // O diálogo em português abaixo já avisa uma vez por versão baixada.
+    const update = await autoUpdater.checkForUpdates();
+    await update?.downloadPromise;
   } catch (error) {
     writeUpdateLog(`ERRO AO VERIFICAR: ${error instanceof Error ? error.stack || error.message : String(error)}`);
   }
@@ -719,7 +795,7 @@ autoUpdater.on("download-progress", progress => {
   writeUpdateLog(`Download: ${Math.round(progress.percent)}%.`);
 });
 
-app.whenReady().then(() => {
+function startApp() {
   if (process.platform === "win32") app.setAppUserModelId("com.renan.gestorchapa");
   try {
     updatedReportStore();
@@ -742,17 +818,34 @@ app.whenReady().then(() => {
 
   setTimeout(checkForUpdates, 5000);
   setInterval(checkForUpdates, UPDATE_INTERVAL_MS);
-});
+}
 
-autoUpdater.on("update-downloaded", () => {
+if (process.platform === "win32" && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", showMainWindow);
+  app.whenReady().then(startApp);
+}
+
+let promptedVersion;
+autoUpdater.on("update-downloaded", async info => {
+  if (quitting || promptedVersion === info.version) return;
+  promptedVersion = info.version;
   writeUpdateLog("Atualização baixada e pronta para instalar.");
-  dialog.showMessageBox({
+  const { response } = await dialog.showMessageBox({
     type: "info",
     title: "Atualização disponível",
-    message: "Uma nova versão foi baixada. O aplicativo será reiniciado."
-  }).then(() => {
-    autoUpdater.quitAndInstall();
+    message: "Reiniciar o Gestor para instalar a atualização?",
+    detail: "Se preferir, a atualização será instalada ao sair do Gestor pela bandeja. No PC principal, reiniciar interrompe a conexão do secundário por alguns instantes.",
+    buttons: ["Mais tarde", "Reiniciar agora"],
+    defaultId: 0,
+    cancelId: 0
   });
+  if (response === 1 && !quitting) autoUpdater.quitAndInstall();
 });
 
-app.on("before-quit", stopOrderServer);
+app.on("before-quit", () => { quitting = true; });
+app.on("will-quit", () => {
+  tray?.destroy();
+  stopOrderServer();
+});

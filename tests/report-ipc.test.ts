@@ -18,7 +18,7 @@ function computer(directory: string, mode: string, remote?: any) {
     __dirname: path.join(import.meta.dirname, '..'), process,
     require: (id: string) => {
       if (id === 'electron') return {
-        app: { getPath: () => directory, getVersion: () => '1.0.20', whenReady: () => ({ then: () => {} }), on: () => {} },
+        app: { getPath: () => directory, getVersion: () => '1.0.20', requestSingleInstanceLock: () => true, whenReady: () => ({ then: () => {} }), on: () => {} },
         ipcMain: { handle: (name: string, callback: Function) => handlers.set(name, callback) },
         shell: { openPath: async () => '' }, dialog: {}, BrowserWindow: class {}
       };

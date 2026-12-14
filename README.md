@@ -2,6 +2,16 @@
 
 Aplicativo Electron para comandas e impressão RAW/ESC-POS, por USB ou diretamente na impressora `192.168.50.217:9100`.
 
+## Bandeja do Windows
+
+A partir da versão 1.0.24, clicar no **X** da janela mantém o Gestor em execução nos modos principal, secundário e local. No PC principal, o servidor continua recebendo comandas enquanto a janela está oculta. O computador precisa continuar ligado, fora do modo de suspensão e conectado à rede local.
+
+Para voltar à mesma tela, abra o atalho de sempre ou clique no ícone da Araújo perto do relógio. O Windows pode colocar o ícone dentro da seta **^**. Se o ícone não puder ser criado, o **X** minimiza o Gestor na barra de tarefas.
+
+Para encerrar, clique com o botão direito no ícone e escolha **Sair do Gestor de Chapa**. A mesma opção está no menu **Arquivo** da janela. No PC principal, escolha **Manter ativo** para cancelar ou **Sair do Gestor** para encerrar e desconectar o secundário.
+
+Quando uma nova atualização estiver pronta, **Mais tarde** mantém o atendimento e deixa a instalação para a saída do Gestor. **Reiniciar agora** instala de imediato. Durante a reinicialização do PC principal, o secundário fica temporariamente sem conexão.
+
 ## Lançar várias unidades
 
 Informe a comanda e ajuste a quantidade **logo abaixo de cada produto**, pelos botões −/+ ou digitando (até 99). Tocar no nome acrescenta uma unidade. Selecione vários produtos na mesma tela, confira o resumo e clique em **Enviar N itens para a chapa**. Sem adicionais, não há outra tela para percorrer.
